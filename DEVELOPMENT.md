@@ -176,8 +176,18 @@ repository goes through the demo runtime's draft door with `{ draft }`. A draft
 must come from this repository: one read from a content checkout could not be
 keyed in a clone that does not have it.
 
-**Recording is the maintainer lane.** It needs the `engine`, `orchestration`
-and content checkouts beside this repository, and a Rust toolchain:
+**Recording is the maintainer lane.** It needs a Rust toolchain and these
+maintainer-supplied input directories:
+
+| Environment variable                 | Input                                                           |
+| ------------------------------------ | --------------------------------------------------------------- |
+| `EZCLASSIFY_RECORD_ENGINE_DIR`       | Demo runtime source checkout                                    |
+| `EZCLASSIFY_RECORD_ASSEMBLY_DIR`     | Demo Context assembly checkout, with its dependencies installed |
+| `EZCLASSIFY_RECORD_BASE_CONTENT_DIR` | Base scheme content checkout                                    |
+| `EZCLASSIFY_RECORD_DEMO_CONTENT_DIR` | Additional demo scheme content checkout                         |
+
+The content directory names must match the source names in the assembly
+manifest. With all four variables set, run from the Web checkout:
 
 ```sh
 npm run record              # delete every recordings file and record afresh
@@ -186,8 +196,7 @@ EZCLASSIFY_RECORD=1 npx vitest run <spec>   # record one spec file's traffic
 ```
 
 With `EZCLASSIFY_RECORD=1`, each test project's global setup
-([`test-support/demo-runtime-global-setup.ts`](test-support/demo-runtime-global-setup.ts)) assembles the website demo set
-with orchestration's `assemble-demo-contexts.mjs`, builds
+([`test-support/demo-runtime-global-setup.ts`](test-support/demo-runtime-global-setup.ts)) assembles the Playground demo set and builds
 `ezclassify-demo-runtime` the way the hosted demo runtime image does (the
 `release` profile, `--locked`, with the `provide` feature; `CARGO_BUILD_JOBS=4`),
 starts it on a loopback port and waits a bounded time for it to answer. Each
@@ -214,13 +223,13 @@ prune it with one replay.
 Recordings have to be reproducible from this repository, so the checkouts they
 are made from are pinned in `test-support`:
 
-- [`runtime.pin`](test-support/runtime.pin): the runtime commit the demo runtime is built from. The setup
-  extracts that commit's source from the runtime checkout with `git archive`,
+- [`runtime-source.pin`](test-support/runtime-source.pin) identifies the commit the demo runtime is built from. The setup
+  extracts that source from the supplied checkout with `git archive`,
   so the checkout's own branch and edits do not reach a recording.
-- [`community-content.pin`](test-support/community-content.pin) and [`enterprise-content.pin`](test-support/enterprise-content.pin): recording
-  refuses a checkout whose `scheme-folder` differs from its pin, committed,
+- [`base-content.pin`](test-support/base-content.pin) and [`demo-content.pin`](test-support/demo-content.pin) identify the content revisions. Recording
+  refuses a checkout whose `scheme-folder` differs from its pin, whether committed,
   edited or untracked.
-- [`orchestration.pin`](test-support/orchestration.pin): the same, for the assembly script and every
+- [`demo-assembly.pin`](test-support/demo-assembly.pin) does the same for the assembly script and every
   module it imports, `manifests/demo-contexts.yaml`, and the `package.json` and
   `package-lock.json` that fix the packages the script imports.
 
@@ -228,10 +237,9 @@ Moving a pin and re-recording is one change. `check:recordings` is the
 freshness check: recording from nothing against the pinned engine and content
 must reproduce the committed files byte for byte, so a changed answer, a new
 request or a request no spec sends any more all fail it.
-[`.github/workflows/recordings.yml`](.github/workflows/recordings.yml) runs it in the official repository on
-demand, so run it after changing a spec, a fixture, the UI code a spec drives,
-the harness, the test configuration, the root manifest, a recording or a pin;
-a fork has nothing to run there.
+Run it after changing a spec, a fixture, the UI code a spec drives, the harness,
+the test configuration, the root manifest, a recording or a pin. Maintainers can
+also run the freshness check on demand through maintainer CI.
 
 The [`libs/ui-tools/`](libs/ui-tools/) helper is outside the public workspace closure. Its
 record and replay core needs nothing it installs, so the harness imports that

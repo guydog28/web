@@ -816,20 +816,12 @@ its answer as `ProcessResult.displayColor`, which is why step 2 sits above the
 local lookup. Step 3 exists for the paths that set assertions without a fresh
 process call; it is a lookup over published data, not an evaluation.
 
-Current implementations do not all follow that shared precedence:
+StatusBanner uses the same first three steps in each mode. Boundary and
+single-concept banners use the category palette as a fallback. A full-marking
+banner stays neutral when the host, adapter, and scheme supply no color.
 
-- StatusBanner's boundary mode uses the host override before
-  the adapter color, then the declared scheme color and category palette.
-- StatusBanner's full-marking mode takes the adapter's `displayColor` before
-  consulting the host `colorMap`, and stays neutral when neither the adapter,
-  host, nor scheme declares a color instead of using the category palette.
-- TagInput chips use each concept's declared category-driven color and fall back
-  to the category palette; they do not use the whole-marking `displayColor` or
-  the display components' `colorMap` precedence.
-
-These are implementation differences against the shared rule above; whether
-individual chips and full-marking banners should have separate color contracts
-requires a design decision.
+TagInput chips use each concept's declared category-driven color and fall back
+to the category palette. Whole-marking colors apply to display components.
 
 Host-supplied color rules are not part of this surface: matching them would
 mean running the scheme condition evaluator in the browser, and that evaluator

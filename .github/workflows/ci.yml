@@ -183,8 +183,7 @@ jobs:
       - name: Run tests
         # Every spec, the integration tier included. Engine answers replay from
         # the committed demo runtime recordings, so nothing is started and
-        # nothing is skipped. Whether a recorded answer is still what the engine
-        # says is the maintainer lane's check, recordings.yml.
+        # nothing is skipped. Maintainer CI runs the separate freshness check.
         run: npm test
 
   full:

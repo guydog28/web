@@ -9,9 +9,8 @@
  * Specs reach the demo runtime through `test-support/demo-runtime.ts`. In the
  * public lane they replay `__recordings__/*.json`; with `EZCLASSIFY_RECORD=1`
  * each test project's global setup builds and starts a local demo runtime with
- * its draft door (it needs the engine and orchestration checkouts beside this
- * repository and the content checkouts orchestration assembles the demo set
- * from) and the specs record what they send.
+ * its draft door, using the inputs described in DEVELOPMENT.md. The specs
+ * record what they send.
  *
  * One live pass is not enough. UI code sends requests whose timing depends on
  * how fast answers arrive, and a replay answers at once. So the suite runs in

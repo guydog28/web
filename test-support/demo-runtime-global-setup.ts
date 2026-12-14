@@ -2,41 +2,26 @@
  * Vitest global setup: in record mode, build and start the local demo runtime
  * the recordings are made against. In the public lane it does nothing.
  *
- * Record mode (`EZCLASSIFY_RECORD=1`) is the maintainer lane. It needs the
- * workspace checkouts beside this repository:
- *
- * - `runtime`, whose `ezclassify-demo-runtime` is built the way the hosted demo
- *   runtime image builds it: the `release` profile, `--locked`, with the
- *   `provide` feature that opens the draft door.
- * - `orchestration`, whose `assemble-demo-contexts.mjs` writes the website demo
- *   set from `manifests/demo-contexts.yaml`. That set is what the hosted demo
- *   runtime embeds, so the built-in Context ids a spec connects to (Cedar
- *   Valley among them) are the ones the Playground serves. Assembly reads the
- *   content checkouts the manifest names.
+ * Record mode (`EZCLASSIFY_RECORD=1`) is the maintainer lane. It reads the
+ * runtime source, demo assembly and content inputs from the paths documented in
+ * DEVELOPMENT.md. It embeds the same Context set as the hosted demo.
  *
  * The build runs `cargo build --release --locked -p ezclassify-demo-runtime
- * --features provide` with `CARGO_BUILD_JOBS=4`, on the runtime source of the
- * commit in `runtime.pin`, which it extracts from that checkout with `git
- * archive`; the checkout's own branch and edits do not matter. Each pin is
- * extracted and built in a directory of its own, with its own Cargo target
- * directory (see `demo-runtime-build.ts`), so a build never links crates of
- * another pin. The binary path comes from cargo's own build messages, and a
- * build is reused while the pin, the build settings and the assembled demo set
- * are unchanged. The runtime listens on a loopback port the kernel picks; the
- * setup reads the address from the runtime's startup log, waits a bounded time
- * for it to answer `/v1/ready`, and checks that it lists every Context of the
- * set.
+ * --features provide` with `CARGO_BUILD_JOBS=4`. It extracts the runtime source
+ * at `runtime-source.pin` with `git archive`. Each pin is extracted and built
+ * in a directory of its own, with its own Cargo target directory (see
+ * `demo-runtime-build.ts`), so a build never links crates of another pin. The
+ * binary path comes from cargo's own build messages, and a build is reused
+ * while the pin, the build settings and the assembled demo set are unchanged.
+ * The runtime listens on a loopback port the kernel picks; the setup reads the
+ * address from the runtime's startup log, waits a bounded time for it to answer
+ * `/v1/ready`, and checks that it lists every Context of the set.
  *
  * Recordings have to be reproducible from this repository, so the checkouts
- * they are made from are pinned in `test-support/<checkout>.pin`: the runtime
- * source as above; the `scheme-folder` of community-content and of
- * enterprise-content, which the demo set is assembled from; and in
- * orchestration the assembly script with every module it imports, its manifest,
- * and the `package.json` and `package-lock.json` that fix the packages it
- * imports. The setup refuses a checkout whose pinned paths differ from the pin
- * in any way, committed, edited or untracked. The REST client the specs record
- * through is pinned to an exact version in the root `package.json`. Moving a
- * pin and re-recording is one change.
+ * they are made from are pinned by input role in `test-support/`. The setup
+ * refuses changes to the two content trees or to the assembly inputs, including
+ * committed, edited and untracked files. Moving a pin and re-recording is one
+ * change.
  *
  * Specs reach it through `test-support/demo-runtime.ts`, which reads the origin
  * and health this setup provides.
@@ -47,20 +32,19 @@ import {
     copyFileSync,
     existsSync,
     mkdirSync,
+    mkdtempSync,
     readFileSync,
     readdirSync,
     renameSync,
     rmSync,
+    symlinkSync,
 } from 'node:fs';
 import * as path from 'node:path';
 import type { TestProject } from 'vitest/node';
 import { buildKey, pinnedBuildLayout } from './demo-runtime-build';
 import { RECORD_VARIABLE, recording } from './record-mode';
 
-/** The directory holding this repository and its sibling checkouts. */
-const WORKSPACE = path.resolve(import.meta.dirname, '..', '..');
-
-/** Orchestration's script that writes a demo set. */
+/** The entry point in the supplied demo assembly directory. */
 const ASSEMBLY_SCRIPT = 'scripts/assemble-demo-contexts.mjs';
 
 /** The demo set the hosted (Playground) demo runtime embeds. */
@@ -70,9 +54,8 @@ const DEMO_SET = 'website';
 const BUILD_TIMEOUT_MS = 45 * 60_000;
 
 /**
- * How the runtime is built: the hosted demo runtime image's own build
- * (`deploy/Dockerfile` in the runtime repository, its `build-hosted` stage).
- * Part of the build key, so a binary built any other way is never reused.
+ * The hosted demo runtime's build flags form part of the cache key. Changing a
+ * flag requires a new binary.
  */
 const CARGO_BUILD_ARGS = [
     'build',
@@ -96,13 +79,16 @@ const STOP_TIMEOUT_MS = 25_000;
  */
 const RUNTIME_NAMESPACE = 'EZCLASSIFY_';
 
-/** A sibling checkout, or a failure that says which one is missing. */
-function sibling(name: string, marker: string): string {
-    const dir = path.join(WORKSPACE, name);
+/** A supplied input directory with its expected contents. */
+function inputDir(variable: string, marker: string): string {
+    const supplied = process.env[variable];
+    if (!supplied) {
+        throw new Error(`${RECORD_VARIABLE}=1 requires ${variable}.`);
+    }
+    const dir = path.resolve(supplied);
     if (!existsSync(path.join(dir, marker))) {
         throw new Error(
-            `${RECORD_VARIABLE}=1 records against a local demo runtime and needs ` +
-                `the ${name} checkout at ${dir} (no ${marker} there).`,
+            `${variable} points to ${dir}, which has no ${marker}.`,
         );
     }
     return dir;
@@ -140,7 +126,7 @@ function pin(name: string): string {
 }
 
 /**
- * Refuse a sibling checkout whose `paths` are not its pinned commit's, with a
+ * Refuse an input directory whose `paths` are not its pinned commit's, with a
  * change committed after the pin, an edit, or a file Git does not track.
  */
 function requirePinned(name: string, dir: string, paths: string[]): void {
@@ -169,15 +155,18 @@ function requirePinned(name: string, dir: string, paths: string[]): void {
 }
 
 /**
- * The engine source at its pin, extracted from the sibling checkout with `git
+ * The engine source at its pin, extracted from the supplied checkout with `git
  * archive` into the pin's own directory. The checkout itself is left alone: it
  * may be at any commit, with any edits, while the recordings are made from the
  * pinned source only.
  *
  * @returns The directory holding the pinned source tree
  */
-function pinnedEngineSource(engine: string, dir: string): string {
-    const commit = pin('runtime');
+function pinnedEngineSource(
+    engine: string,
+    dir: string,
+    commit: string,
+): string {
     if (existsSync(path.join(dir, 'Cargo.toml'))) return dir;
     const staging = `${dir}.partial`;
     rmSync(staging, { recursive: true, force: true });
@@ -257,39 +246,51 @@ function treeDigest(dir: string): string {
  * @returns The binary's path and the Context ids of the set it embeds
  */
 function buildRuntime(): { binary: string; contextIds: string[] } {
-    for (const content of ['community-content', 'enterprise-content']) {
-        requirePinned(content, sibling(content, 'scheme-folder'), [
-            'scheme-folder',
-        ]);
-    }
-    const orchestration = sibling('orchestration', ASSEMBLY_SCRIPT);
-    requirePinned('orchestration', orchestration, [
-        ...moduleClosure(orchestration, ASSEMBLY_SCRIPT),
+    const engine = inputDir('EZCLASSIFY_RECORD_ENGINE_DIR', 'Cargo.toml');
+    const assembly = inputDir(
+        'EZCLASSIFY_RECORD_ASSEMBLY_DIR',
+        ASSEMBLY_SCRIPT,
+    );
+    const baseContent = inputDir(
+        'EZCLASSIFY_RECORD_BASE_CONTENT_DIR',
+        'scheme-folder',
+    );
+    const demoContent = inputDir(
+        'EZCLASSIFY_RECORD_DEMO_CONTENT_DIR',
+        'scheme-folder',
+    );
+    requirePinned('base-content', baseContent, ['scheme-folder']);
+    requirePinned('demo-content', demoContent, ['scheme-folder']);
+    requirePinned('demo-assembly', assembly, [
+        ...moduleClosure(assembly, ASSEMBLY_SCRIPT),
         'manifests/demo-contexts.yaml',
         'package.json',
         'package-lock.json',
     ]);
-    const engine = sibling('runtime', 'apps/demo-runtime/Cargo.toml');
     const builds = path.join(engine, 'target', 'web-recordings');
-    const layout = pinnedBuildLayout(builds, pin('runtime'));
-    const source = pinnedEngineSource(engine, layout.source);
+    const commit = pin('runtime-source');
+    const layout = pinnedBuildLayout(builds, commit);
+    const source = pinnedEngineSource(engine, layout.source, commit);
     const assembled = path.join(builds, `demo-contexts-${process.pid}`);
     rmSync(assembled, { recursive: true, force: true });
-    run(
-        process.execPath,
-        [ASSEMBLY_SCRIPT, '--set', DEMO_SET, '--out', assembled],
-        // The checkouts beside this repository are the ones to read, even when
-        // orchestration is a link to a checkout that sits somewhere else.
-        {
-            cwd: orchestration,
-            env: { ...process.env, EZ_REPOS_DIR: WORKSPACE },
-        },
-    );
-    const key = buildKey(
-        pin('runtime'),
-        CARGO_BUILD_ARGS,
-        treeDigest(assembled),
-    );
+    const inputs = mkdtempSync(path.join(builds, 'assembly-inputs-'));
+    try {
+        // Let the manifest resolve its own names using only the checked inputs.
+        for (const dir of [baseContent, demoContent]) {
+            symlinkSync(dir, path.join(inputs, path.basename(dir)), 'junction');
+        }
+        run(
+            process.execPath,
+            [ASSEMBLY_SCRIPT, '--set', DEMO_SET, '--out', assembled],
+            {
+                cwd: assembly,
+                env: { ...process.env, EZ_REPOS_DIR: inputs },
+            },
+        );
+    } finally {
+        rmSync(inputs, { recursive: true, force: true });
+    }
+    const key = buildKey(commit, CARGO_BUILD_ARGS, treeDigest(assembled));
     const build = path.join(builds, `runtime-${key}`);
     const contexts = path.join(build, 'demo-contexts');
     const binary = path.join(build, 'ezclassify-demo-runtime');

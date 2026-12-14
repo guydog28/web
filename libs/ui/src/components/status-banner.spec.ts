@@ -349,6 +349,25 @@ describe('StatusBanner', () => {
         );
     });
 
+    it('applies the host colors before the adapter display color in a full marking', async () => {
+        const engineWithColor = createMockEngine(undefined, {
+            background: '#ffd400',
+            text: '#111111',
+        });
+        await component.init(container, toCtx(engineWithColor), {
+            initialValue: 'level-high',
+            colorMap: {
+                'level-high': { background: '#ff0000', text: '#ffffff' },
+            },
+        });
+
+        const banner = container.querySelector<HTMLElement>('.status-banner')!;
+        expect(banner.style.getPropertyValue('--ez-banner-bg')).toBe('#ff0000');
+        expect(banner.style.getPropertyValue('--ez-banner-text')).toBe(
+            '#ffffff',
+        );
+    });
+
     it('falls back to the scheme category default when the adapter reports no display color', async () => {
         const scheme = createMockProfile();
         (scheme as any).colorFrom = 'level';
@@ -948,6 +967,40 @@ describe('StatusBanner: boundary mode', () => {
             container.querySelector('.status-banner--over-boundary'),
         ).toBeNull();
     });
+
+    it.each(['assertions', 'rollup'] as const)(
+        'clears the visible and accessible warning when clearing the current marking through %s',
+        async (source) => {
+            const engine = createEngineWithCoverage();
+            await component.init(container, toCtx(engine), {
+                boundary: 'level-low',
+            });
+            component.setAssertions([
+                {
+                    conceptId: 'level-high',
+                    categoryId: 'level',
+                    confidence: 'certain',
+                    source: 'user',
+                },
+            ]);
+            const banner = container.querySelector('.status-banner')!;
+            expect(banner.getAttribute('role')).toBe('alert');
+
+            if (source === 'assertions') component.setAssertions([]);
+            else component.showRollup([], '', undefined, false);
+
+            expect(
+                banner.classList.contains('status-banner--over-boundary'),
+            ).toBe(false);
+            expect(
+                banner.querySelector('.status-banner-over-boundary-alert'),
+            ).toBeNull();
+            expect(banner.getAttribute('role')).toBe('status');
+            expect(banner.getAttribute('aria-label')).toBe(
+                'Boundary: level-low, Current: (empty)',
+            );
+        },
+    );
 
     it('pins a plain banner when only affix is set', async () => {
         await component.init(container, toCtx(createEngineWithCoverage()), {

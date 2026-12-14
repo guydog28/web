@@ -136,8 +136,8 @@ export interface StatusBannerOptions extends ComponentOptions {
      */
     categoryId?: string;
     /**
-     * Concept-id → banner colors. When present, overrides the default category
-     * palette.
+     * Concept-id → banner colors. A matching entry overrides adapter, scheme,
+     * and palette colors.
      */
     colorMap?: Record<string, StatusBannerColors>;
     /** Subtitle shown under the concept name (single-concept mode only). */
@@ -491,7 +491,7 @@ export class StatusBanner extends ReadOnlyComponentBase {
             return;
         }
 
-        const colors = this.displayColor ?? this.resolveDeclaredColors();
+        const colors = this.resolveDeclaredColors(this.primaryAssertion());
         this.bannerEl.className = colors
             ? `status-banner status-banner--${size} status-banner--colored`
             : `status-banner status-banner--${size}`;
@@ -561,6 +561,7 @@ export class StatusBanner extends ReadOnlyComponentBase {
         const size = opts.size ?? 'compact';
         const showCurrentData = opts.showCurrentData !== false; // default true in boundary mode
         const currentRendered = this._lastRendered;
+        if (!opts.boundary || !currentRendered) this._overBoundary = false;
         const text = this.boundaryModeText(showCurrentData);
 
         // Color from the highest-level concept in the current assertions.
@@ -639,9 +640,6 @@ export class StatusBanner extends ReadOnlyComponentBase {
         const seq = ++this._overBoundarySeq;
         if (opts.boundary && currentRendered) {
             this.checkOverBoundary(currentRendered, opts.boundary, seq);
-        } else if (this._overBoundary) {
-            // No boundary or no current data: clear any stale alert state.
-            this._overBoundary = false;
         }
     }
 
@@ -726,11 +724,7 @@ export class StatusBanner extends ReadOnlyComponentBase {
 
         const conceptId = assertion.conceptId;
         const conceptName = concept.views['default'] ?? concept.name;
-        // The consuming application owns presentation, so its per-concept
-        // override precedes the scheme's own display color.
-        const colors =
-            this.bannerOptions.colorMap?.[conceptId] ??
-            this.resolveSchemeColor();
+        const colors = this.resolveDeclaredColors(assertion);
 
         this.bannerEl.className = `status-banner status-banner--${size} status-banner--colored`;
         this.bannerEl.innerHTML = '';
@@ -801,52 +795,41 @@ export class StatusBanner extends ReadOnlyComponentBase {
         );
     }
 
-    /**
-     * Resolve background/text colors for the current assertions. Prefers a host
-     * concept override, then the scheme's own display color, then the generic
-     * category palette. Returns null when there are no assertions.
-     */
-    private resolveColors(): StatusBannerColors | null {
-        if (!this.assertions.length) return null;
-
-        // Find the first assertion in a single-select category (the "level" concept).
+    /** Prefer the first assertion in a single-select category for the banner. */
+    private primaryAssertion(): Assertion | undefined {
+        if (!this.assertions.length) return undefined;
         const singleCats = new Set(
             this.scheme.categories.filter((c) => c.single).map((c) => c.id),
         );
-        const tierAssertion =
+        return (
             this.assertions.find((a) => singleCats.has(a.categoryId)) ??
-            this.assertions[0];
+            this.assertions[0]
+        );
+    }
 
-        const mapped = this.bannerOptions.colorMap?.[tierAssertion.conceptId];
-        if (mapped) return mapped;
-
-        const schemeDefault = this.resolveSchemeColor();
-        if (schemeDefault) return schemeDefault;
-
-        return {
-            background: this.getCategoryColor(tierAssertion.categoryId),
-            text: this.getCategoryTextColor(tierAssertion.categoryId),
-        };
+    /** Resolve boundary colors with a category palette fallback. */
+    private resolveColors(): StatusBannerColors | null {
+        const assertion = this.primaryAssertion();
+        if (!assertion) return null;
+        return (
+            this.resolveDeclaredColors(assertion) ?? {
+                background: this.getCategoryColor(assertion.categoryId),
+                text: this.getCategoryTextColor(assertion.categoryId),
+            }
+        );
     }
 
     /**
-     * Resolve only colors someone actually declared: a host colorMap override
-     * or the scheme's own display color. No generic palette fallback: the
-     * full-marking banner states what the document IS, and a scheme that
-     * deliberately declares no banner colors (UK GSC and CA GoC both document
-     * this) must render neutral rather than wear an invented color.
+     * Prefer a matching host colorMap entry, then the adapter or scheme color.
+     * Full-marking banners stay neutral when none of these supplies a color.
      */
-    private resolveDeclaredColors(): StatusBannerColors | null {
-        if (!this.assertions.length) return null;
-        const singleCats = new Set(
-            this.scheme.categories.filter((c) => c.single).map((c) => c.id),
+    private resolveDeclaredColors(
+        assertion: Assertion | undefined,
+    ): StatusBannerColors | undefined {
+        return (
+            (assertion && this.bannerOptions.colorMap?.[assertion.conceptId]) ??
+            this.resolveSchemeColor()
         );
-        const tierAssertion =
-            this.assertions.find((a) => singleCats.has(a.categoryId)) ??
-            this.assertions[0];
-        const mapped = this.bannerOptions.colorMap?.[tierAssertion.conceptId];
-        if (mapped) return mapped;
-        return this.resolveSchemeColor() ?? null;
     }
 
     /** Engine.checkCoverage in this banner's format. */
